@@ -3,7 +3,7 @@ name = "decisionguard-agent"
 version = "0.0.1"
 description = "A trust layer for LLM-generated BI narratives: verified numbers, full provenance, gated against unsupported causal claims."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Cheng Peng" }]
 keywords = ["llm", "business-intelligence", "anti-fabrication", "reproducibility", "agent"]

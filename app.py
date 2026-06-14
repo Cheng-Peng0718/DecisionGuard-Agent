@@ -22,6 +22,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from decisionguard.ask import _collaborators
+from decisionguard.backend.review_bridge import ReviewBridge, start_investigation
 from decisionguard.investigate import investigate
 from decisionguard.report import render_report_html
 from decisionguard.report.app_styles import (
@@ -140,6 +141,79 @@ def _bottom_line(inv) -> str:
     return "No verified findings were produced for this question."
 
 
+def _store_report(prompt, inv):
+    cur_df = st.session_state.get("_df")
+    html = render_report_html(
+        prompt, inv.draft, inv.ledger,
+        {"dataset": st.session_state.get("_source_name"),
+         "rows": len(cur_df) if cur_df is not None else 0})
+    st.session_state.setdefault("reports", []).append({
+        "html": html, "md": inv.markdown,
+        "n_claims": inv.n_claims, "question": prompt})
+
+
+def _begin_mode_b(prompt, cur_df, demo):
+    """Spawn the investigation in a background thread so the run can PAUSE for
+    approval (StatGuard's blocking on_review can't run in the Streamlit script)."""
+    expand_fn, generate_fn, run_fn = _collaborators(demo)
+    bridge = ReviewBridge()
+
+    def target():
+        return investigate(
+            prompt, cur_df, expand_fn=expand_fn, generate_fn=generate_fn,
+            run_fn=run_fn,
+            on_review=bridge.request_review,
+            on_trace=lambda ev: bridge.add_trace(_humanize_event(ev)))
+
+    start_investigation(bridge, target)
+    st.session_state["mb_bridge"] = bridge
+    st.session_state["mb_prompt"] = prompt
+    st.rerun()
+
+
+def _render_mode_b_inflight(bridge):
+    """Render the in-flight Mode B investigation: poll the background thread,
+    show an Approve/Reject card when it pauses, finalize when it finishes."""
+    prompt = st.session_state.get("mb_prompt", "")
+    with st.chat_message("assistant"):
+        with st.spinner("Working through it\u2026"):
+            while not bridge.done and bridge.pending is None:
+                time.sleep(0.05)
+
+        trace = bridge.snapshot_trace()
+        if trace:
+            with st.expander("Thinking", expanded=True):
+                st.markdown("\n\n".join(trace))
+
+        pending = bridge.pending
+        if pending is not None:
+            st.warning(pending["prompt"])
+            c1, c2 = st.columns(2)
+            if c1.button("Approve", key="mb_approve", use_container_width=True):
+                bridge.resolve(True)
+                st.rerun()
+            if c2.button("Reject", key="mb_reject", use_container_width=True):
+                bridge.resolve(False)
+                st.rerun()
+            st.stop()   # wait for the click
+
+        # finished
+        if bridge.error is not None:
+            answer = f"Something went wrong: {bridge.error}"
+            st.error(answer)
+        else:
+            inv = bridge.result
+            answer = _bottom_line(inv)
+            st.markdown(answer)
+            _store_report(prompt, inv)
+        st.session_state.messages.append(
+            {"role": "assistant", "content": answer, "thinking": trace})
+
+    del st.session_state["mb_bridge"]
+    st.session_state.pop("mb_prompt", None)
+    st.rerun()
+
+
 # ----------------------------------------------------------------------------
 # Sidebar
 # ----------------------------------------------------------------------------
@@ -197,6 +271,10 @@ with st.sidebar:
     st.divider()
     demo = st.checkbox("Demo mode (offline, no LLM)", value=False,
                        help="Run with a deterministic stand-in instead of the models.")
+    review_mode = st.toggle(
+        "Pause for approval on risky cleaning", value=False,
+        help="When StatGuard proposes a destructive data-cleaning step (e.g. "
+             "dropping many rows), pause and ask you to approve before it runs.")
     with st.expander("How it works", expanded=False):
         st.markdown(HOW_IT_WORKS, unsafe_allow_html=True)
 
@@ -222,8 +300,12 @@ with chat_col:
                     st.markdown("\n\n".join(m["thinking"]))
             st.markdown(m["content"])
 
-    prompt = st.chat_input("Ask a question about your data\u2026")
-    if prompt:
+    mb_bridge = st.session_state.get("mb_bridge")
+    if mb_bridge is not None:
+        # an approval-gated (Mode B) investigation is running across reruns
+        _render_mode_b_inflight(mb_bridge)
+
+    elif (prompt := st.chat_input("Ask a question about your data\u2026")):
         with st.chat_message("user"):
             st.markdown(prompt)
         st.session_state.messages.append({"role": "user", "content": prompt})
@@ -234,6 +316,9 @@ with chat_col:
                 msg = "Add a dataset in the sidebar first \u2014 upload a file or pick the demo DuckDB."
                 st.markdown(msg)
             st.session_state.messages.append({"role": "assistant", "content": msg, "thinking": []})
+        elif review_mode:
+            # Mode B: run in a background thread so it can pause for approval.
+            _begin_mode_b(prompt, cur_df, demo)
         else:
             expand_fn, generate_fn, run_fn = _collaborators(demo)
             trace_lines: list[str] = []

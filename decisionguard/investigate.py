@@ -72,6 +72,7 @@ def investigate(
     run_fn: RunFn = run_statguard,
     on_human_review: str = "approve",
     on_trace=None,
+    on_review=None,
 ) -> Investigation:
     """Run the full expand -> analyze -> aggregate -> narrate loop.
 
@@ -111,16 +112,30 @@ def investigate(
     _emit({"stage": "expand", "questions": [fq.question for fq in plan]})
 
     all_runs: List[Dict[str, Any]] = []
+
+    # Mode B human-in-the-loop: wrap on_review so the thinking trace also logs
+    # that a confirmation was requested.
+    review_cb = None
+    if on_review is not None:
+        def review_cb(prompt, review):
+            _emit({"stage": "review", "prompt": prompt, "review": review})
+            return on_review(prompt, review)
+
     for fq in plan:
         _emit({"stage": "analyze", "question": fq.question})
-        if on_trace is None:
-            result = run_fn(fq.question, df)
-        else:
-            sg_cb = lambda ev, _q=fq.question: _emit({"stage": "sg", "question": _q, **ev})
+        kwargs = {}
+        if on_trace is not None:
+            kwargs["on_event"] = (
+                lambda ev, _q=fq.question: _emit({"stage": "sg", "question": _q, **ev}))
+        if review_cb is not None:
+            kwargs["on_review"] = review_cb
+        if kwargs:
             try:
-                result = run_fn(fq.question, df, on_event=sg_cb)
-            except TypeError:           # run_fn (e.g. mock) doesn't take on_event
+                result = run_fn(fq.question, df, **kwargs)
+            except TypeError:        # mock run_fn doesn't accept these kwargs
                 result = run_fn(fq.question, df)
+        else:
+            result = run_fn(fq.question, df)
         runs = result.get("analysis_runs", []) or []
         all_runs.extend(runs)
         tools = list(dict.fromkeys(r.get("tool_name") for r in runs if r.get("tool_name")))

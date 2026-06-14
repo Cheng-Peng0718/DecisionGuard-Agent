@@ -39,8 +39,48 @@ from ..claims.schema import Claim
 _HEADLESS_ON_EVENT = None   # cached: does the installed run_headless accept on_event?
 
 
+_CLEAN_VERBS = {
+    "drop": "drop rows with missing values",
+    "impute": "fill in missing values",
+    "cast": "change the type of",
+    "dedup": "remove duplicate rows",
+    "standardize": "standardize the category labels in",
+    "clip": "clip outliers in",
+}
+
+
+def translate_review(review: Dict[str, Any]) -> str:
+    """Turn StatGuard's technical pending-review into a business-readable prompt.
+
+    `review` is StatGuard's pending dict: {tool_name, arguments, reason, status}.
+    The `reason` already carries a business-level explanation (the plugin's
+    confirmation policy writes it), so we lead with a plain-language action line
+    and append the reason.
+    """
+    review = review or {}
+    tool = review.get("tool_name")
+    args = review.get("arguments", {}) or {}
+    reason = (review.get("reason") or "").strip()
+
+    if tool == "clean_data":
+        action_type = str(args.get("action_type", "")).lower().strip()
+        cols = args.get("columns")
+        verb = _CLEAN_VERBS.get(action_type, f"apply '{action_type}' to")
+        where = ""
+        if cols:
+            names = cols if isinstance(cols, list) else [cols]
+            where = " " + ", ".join(f"`{c}`" for c in names)
+        head = f"StatGuard wants to {verb}{where}."
+        tail = reason or "This permanently changes the working dataset."
+        return f"{head} {tail}"
+
+    head = f"StatGuard wants to run `{tool}`." if tool else "StatGuard needs confirmation."
+    return f"{head} {reason}".strip()
+
+
 def run_statguard(question: str, df, *, workspace_dir=None, max_steps: int = 20,
-                  on_human_review: str = "approve", on_event=None) -> Dict[str, Any]:
+                  on_human_review: str = "approve", on_event=None,
+                  on_review=None) -> Dict[str, Any]:
     """Drive the full StatGuard graph headless and return its raw result dict
     (status, analysis_runs, final_answer, ...). Import is lazy so the mapper
     below stays testable without StatGuard present.
@@ -48,7 +88,14 @@ def run_statguard(question: str, df, *, workspace_dir=None, max_steps: int = 20,
     on_event (optional): relayed to StatGuard so callers can observe the agent's
     tool selection / reasoning -- but only if the installed StatGuard supports
     it. Against an older StatGuard the argument is simply not forwarded, so
-    DecisionGuard keeps working (without the StatGuard-internal trace)."""
+    DecisionGuard keeps working (without the StatGuard-internal trace).
+
+    on_review (optional): enables Mode B human-in-the-loop. When provided, any
+    StatGuard action that needs confirmation (e.g. a destructive clean step)
+    PAUSES; we translate it to a business prompt and call on_review(prompt,
+    review) -> bool. True runs the action, False skips it. Without on_review the
+    run is fully automated (on_human_review, default 'approve'). Degrades to
+    automated mode against a StatGuard too old to support resume."""
     global _HEADLESS_ON_EVENT
     from core.headless import run_headless   # provided by the StatGuard package
     if _HEADLESS_ON_EVENT is None:
@@ -57,11 +104,45 @@ def run_statguard(question: str, df, *, workspace_dir=None, max_steps: int = 20,
             _HEADLESS_ON_EVENT = "on_event" in inspect.signature(run_headless).parameters
         except (ValueError, TypeError):
             _HEADLESS_ON_EVENT = False
-    kwargs = dict(workspace_dir=workspace_dir, max_steps=max_steps,
-                  on_human_review=on_human_review)
+    kwargs = dict(workspace_dir=workspace_dir, max_steps=max_steps)
     if _HEADLESS_ON_EVENT:
         kwargs["on_event"] = on_event
-    return run_headless(question, df, **kwargs)
+
+    # Mode A: fully automated (no human callback).
+    if on_review is None:
+        kwargs["on_human_review"] = on_human_review
+        return run_headless(question, df, **kwargs)
+
+    # Mode B: escalate + resume loop, asking the human via on_review.
+    try:
+        from core.headless import resume_headless
+    except Exception:
+        # StatGuard too old to pause/resume -> fall back to automated mode.
+        kwargs["on_human_review"] = on_human_review
+        return run_headless(question, df, **kwargs)
+
+    import uuid as _uuid
+    thread_id = f"dg_{_uuid.uuid4().hex[:8]}"
+    kwargs["on_human_review"] = "escalate"
+    kwargs["thread_id"] = thread_id
+    result = run_headless(question, df, **kwargs)
+
+    guard = 0
+    while result.get("status") == "needs_review" and guard < max_steps:
+        guard += 1
+        review = result.get("review", {}) or {}
+        prompt = translate_review(review)
+        try:
+            approved = bool(on_review(prompt, review))
+        except Exception:
+            approved = False   # fail safe: never run an unconfirmed destructive op
+        result = resume_headless(
+            result.get("thread_id", thread_id),
+            approved,
+            result.get("workspace_dir", workspace_dir),
+            on_human_review="escalate",
+        )
+    return result
 
 
 # --------------------------------------------------------------------------
