@@ -1,0 +1,18 @@
+# DecisionGuard -- runtime requirements.
+#
+# StatGuard (the statistical engine) is a SEPARATE repo and is NOT on PyPI.
+# Install it alongside DecisionGuard, one of:
+#   pip install -e ../analysis_agent_mvp                                  # local editable (dev)
+#   pip install "git+https://github.com/Cheng-Peng0718/StatGuard-Agent"  # from GitHub
+#
+# --- deterministic core (verified pipeline, carpet, tests) ---
+pandas>=2.0
+numpy>=1.24
+scipy>=1.11
+sqlalchemy>=2.0
+duckdb>=1.0
+duckdb-engine>=0.13
+# --- app + live LLM narration/expansion ---
+streamlit>=1.30
+openai>=1.0
+python-dotenv>=1.0

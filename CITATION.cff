@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "DecisionGuard Agent"
+authors:
+  - family-names: Peng
+    given-names: Cheng
+version: 0.0.1
+license: MIT
+repository-code: "https://github.com/Cheng-Peng0718/DecisionGuard-Agent"
+abstract: >-
+  A trust layer for LLM-generated BI narratives: verified numbers, full
+  provenance, and gating against unsupported causal claims.
+keywords:
+  - llm
+  - business-intelligence
+  - anti-fabrication
+  - reproducibility
+  - agent
+# Add the Zenodo DOI here after the first archived release:
+# doi: 10.5281/zenodo.XXXXXXX

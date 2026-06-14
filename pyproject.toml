@@ -1,0 +1,48 @@
+[project]
+name = "decisionguard-agent"
+version = "0.0.1"
+description = "A trust layer for LLM-generated BI narratives: verified numbers, full provenance, gated against unsupported causal claims."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Cheng Peng" }]
+keywords = ["llm", "business-intelligence", "anti-fabrication", "reproducibility", "agent"]
+
+# The MVP vertical slice runs on the standard library alone. The dependencies
+# below are the ones the agent will pull in as each layer is wired up; they are
+# listed as optional groups so the core stays installable and testable without
+# network credentials or heavy frameworks.
+dependencies = ["sqlalchemy>=2.0", "duckdb>=1.0", "duckdb_engine>=0.13", "pandas>=2.0", "scipy>=1.11", "numpy>=1.24"]
+
+[project.optional-dependencies]
+# Statistical engine (SEPARATE repo, not on PyPI; Pattern A orchestrator-engine).
+# In dev, prefer an editable local install: pip install -e ../analysis_agent_mvp
+engine = ["statguard-agent @ git+https://github.com/Cheng-Peng0718/StatGuard-Agent"]
+# Streamlit chat app.
+app = ["streamlit>=1.30"]
+# Live LLM expansion + narration (GPT via the OpenAI client).
+llm = ["openai>=1.0", "python-dotenv>=1.0"]
+# Data access -- DuckDB now, swap the connection string for Snowflake later.
+data = ["sqlalchemy>=2.0", "duckdb>=1.0", "duckdb_engine>=0.13"]
+# Agent orchestration.
+agent = ["langgraph>=0.2"]
+# MCP consumer + server.
+mcp = ["mcp>=1.0"]
+# Everything needed to run the app end-to-end against live models.
+live = [
+    "statguard-agent @ git+https://github.com/Cheng-Peng0718/StatGuard-Agent",
+    "streamlit>=1.30", "openai>=1.0", "python-dotenv>=1.0",
+]
+# Tests (pandera is the independent schema oracle in the harness).
+dev = ["pytest>=8.0", "pandera>=0.20"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["decisionguard*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

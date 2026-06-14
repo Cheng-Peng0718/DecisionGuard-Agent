@@ -1,0 +1,4 @@
+include LICENSE README.md CITATION.cff
+include requirements.txt requirements-dev.txt
+include .streamlit/config.toml
+recursive-include decisionguard/demo_data *.duckdb

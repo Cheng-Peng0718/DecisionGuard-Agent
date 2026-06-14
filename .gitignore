@@ -1,0 +1,38 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Secrets & local config -- NEVER commit API keys
+.env
+.env.*
+.streamlit/secrets.toml
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local databases / scratch
+# (the bundled demo decisionguard/demo_data/ecommerce_demo.duckdb is
+#  intentionally TRACKED -- only ad-hoc *.db / *.sqlite are ignored)
+*.db
+*.sqlite
+*.log
+scratch/
